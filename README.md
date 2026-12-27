@@ -8,7 +8,27 @@
 
 ## 快速上手（任意业务项目）
 
-### 1. 初始化业务项目（不污染 Git 历史）
+### 方式一：一键安全启动（推荐，100% 保留 `claude-safe.ps1` 防封检测）
+
+在任意业务项目目录下打开 PowerShell，直接运行：
+```powershell
+claude-bridge
+```
+或带参数（自动配置硬门禁命令并切开发分支）：
+```powershell
+claude-bridge "D:/path/to/your-project" -Branch "feat/my-task" -Gate "npm test"
+```
+也可以直接**双击**或将业务项目文件夹**拖拽到** `start-claude-bridge.bat` 上启动。
+
+一键脚本会自动完成：
+1. 若项目尚未配置 `.mcp.json`，自动调用 `init-project.mjs` 初始化并写入 `.git/info/exclude`；
+2. 若当前在 `main`/`master` 分支，提示创建开发分支；
+3. **强制通过 `C:\Users\Admin\.claude-official\claude-safe.ps1` 启动**（绝不绕过或降级裸连 `claude.exe`，完整执行代理端口校验、出口 IP/地区校验、隔离目录与防串用屏蔽）；
+4. 自动附加 `--dangerously-load-development-channels server:antigravity-bridge` 启动待命（可加 `-CheckOnly` 仅做预检）。
+
+### 方式二：手动分步启动
+
+#### 1. 初始化业务项目（不污染 Git 历史）
 ```powershell
 node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/init-project.mjs "D:/path/to/your-project" --gate "npm test"
 ```
