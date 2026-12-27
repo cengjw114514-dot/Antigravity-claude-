@@ -387,3 +387,96 @@ test("Real child-process stdio spawn works cleanly on Windows with zero stdout p
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("Wait timeout marks TIMED_OUT, accepts late report_task_result, and dispatch wait re-attaches cleanly", async () => {
+  const repoDir = makeTempGitRepo("feat/late-report");
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const client = createMockMcpClient(input, output);
+  const bridge = createBridgeServer({
+    projectDir: repoDir,
+    port: 0,
+    input,
+    output,
+    guardrailOptions: { cooldownSec: 0, taskTimeoutSec: 60 },
+  });
+
+  try {
+    await bridge.start();
+    client.send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2024-11-05" },
+    });
+    await client.waitFor((m) => m.id === 1);
+
+    const specFile = path.join(repoDir, ".bridge", "tasks", "late_spec.md");
+    fs.mkdirSync(path.dirname(specFile), { recursive: true });
+    fs.writeFileSync(specFile, "# Late test\n", "utf8");
+
+    // 1. Dispatch with 1-second timeout so it hits WAIT_TIMEOUT
+    const timedOutRes = await runNodeAsync(DISPATCH_CLI, [
+      "send",
+      "--project",
+      repoDir,
+      "--workflow",
+      "wf_late",
+      "--title",
+      "Long thinking task",
+      "--spec",
+      ".bridge/tasks/late_spec.md",
+      "--timeout-sec",
+      "1",
+    ]);
+    assert.equal(timedOutRes.code, 4, timedOutRes.stderr);
+    const timedOutJson = JSON.parse(timedOutRes.stdout);
+    assert.equal(timedOutJson.code, "WAIT_TIMEOUT");
+    const taskId = timedOutJson.task_id;
+    assert.equal(timedOutJson.task.status, "TIMED_OUT");
+
+    // 2. Re-attach using `dispatch.mjs wait --task <taskId>`
+    const reattachPromise = runNodeAsync(DISPATCH_CLI, [
+      "wait",
+      "--project",
+      repoDir,
+      "--task",
+      taskId,
+      "--timeout-sec",
+      "10",
+    ]);
+
+    // 3. Simulate Claude finishing late and calling report_task_result
+    await new Promise((r) => setTimeout(r, 250));
+    fs.appendFileSync(path.join(repoDir, "app.txt"), "late masterpiece\n", "utf8");
+    client.send({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: {
+        name: "report_task_result",
+        arguments: {
+          task_id: taskId,
+          status: "completed",
+          summary: "Finished after long deep thinking",
+          files_changed: ["app.txt"],
+          tests_passed: true,
+        },
+      },
+    });
+    const mcpReply = await client.waitFor((m) => m.id === 99);
+    assert.equal(mcpReply.result.isError, false);
+    assert.ok(mcpReply.result.content[0].text.includes("Late result recorded"));
+
+    const waitRes = await reattachPromise;
+    assert.equal(waitRes.code, 0, waitRes.stderr);
+    const bundle = JSON.parse(waitRes.stdout);
+    assert.equal(bundle.action, "REVIEW");
+    assert.equal(bundle.reattached, true);
+    assert.equal(bundle.claude_result.lateReport, true);
+    assert.equal(bundle.git.checkpointCreated, true);
+  } finally {
+    await bridge.close();
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});

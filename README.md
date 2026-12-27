@@ -14,9 +14,13 @@
 ```powershell
 claude-bridge
 ```
-或带参数（自动配置硬门禁命令并切开发分支）：
+或带参数（自动配置硬门禁命令、切开发分支、调节思考强度）：
 ```powershell
+# 默认 -Effort high（兼顾质量与 1~3 分钟快速回传，支持 low/medium/high/xhigh/default）
 claude-bridge "D:/path/to/your-project" -Branch "feat/my-task" -Gate "npm test"
+
+# 需要深度思考大招时手动开启 xhigh
+claude-bridge "D:/path/to/your-project" -Effort xhigh
 ```
 也可以直接**双击**或将业务项目文件夹**拖拽到** `start-claude-bridge.bat` 上启动。
 
@@ -59,6 +63,9 @@ Antigravity 会自动：健康检查 → 写 `spec.md` → 后台派活等待 �
 # 检查某个项目的 Bridge 状态
 node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/dispatch.mjs health --project "D:/path/to/your-project"
 
+# 若单轮超时但 Claude 仍在后台继续干活，可无缝重挂等待同一任务（不消耗新轮次）
+node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/dispatch.mjs wait --project "D:/path/to/your-project" --task <task_id>
+
 # 若某轮改崩，一键回滚到该轮前的 commit
 node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/dispatch.mjs rollback --project "D:/path/to/your-project" --sha <base_sha>
 
@@ -75,5 +82,5 @@ node --test C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/test/bri
 | `BRIDGE_COOLDOWN_SEC` | `20` | 相邻两次派活最小冷却秒数 |
 | `BRIDGE_MAX_SESSION_TASKS` | `12` | 单次终端会话最大派活总数 |
 | `BRIDGE_MAX_SESSION_HOURS` | `4` | 单次终端会话最长活跃小时数 |
-| `BRIDGE_TASK_TIMEOUT_SEC` | `600` | 单轮超时自动释放单飞锁秒数 |
+| `BRIDGE_TASK_TIMEOUT_SEC` | `1800` | 单轮超时秒数（默认 30 分钟，最高 3600 秒；超时后自动释放单飞锁，且仍接受迟到的 `report_task_result`） |
 | `BRIDGE_DEBUG` | `0` | 设为 `1` 时同步打印日志到 `stderr` |

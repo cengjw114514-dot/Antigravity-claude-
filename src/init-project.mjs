@@ -78,6 +78,7 @@ function main() {
 
   const maxRounds = String(args["max-rounds"] || "3");
   const cooldown = String(args.cooldown || "20");
+  const taskTimeoutSec = String(args["task-timeout-sec"] || "1800");
 
   // 1. Merge .mcp.json
   const mcpPath = path.join(projectDir, ".mcp.json");
@@ -93,6 +94,7 @@ function main() {
       BRIDGE_PROJECT_DIR: projectDir.replace(/\\/g, "/"),
       BRIDGE_MAX_ROUNDS: maxRounds,
       BRIDGE_COOLDOWN_SEC: cooldown,
+      BRIDGE_TASK_TIMEOUT_SEC: taskTimeoutSec,
     },
   };
   fs.writeFileSync(mcpPath, JSON.stringify(mcpJson, null, 2) + "\n", "utf8");

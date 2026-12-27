@@ -20,7 +20,7 @@ connected via `antigravity-bridge` (Claude Code Channels).
 
 ## Operating Discipline (Strict)
 
-1. **Zero LLM Polling**: NEVER poll in a loop. Always run `dispatch.mjs send ...` as a single command (let it run in the background with `WaitMsBeforeAsync: 5000` and `NotificationTimeoutSeconds: 600` if needed; wait passively for task completion notification).
+1. **Zero LLM Polling**: NEVER poll in a loop. Always run `dispatch.mjs send ...` as a single command (let it run in the background with `WaitMsBeforeAsync: 5000` and `NotificationTimeoutSeconds: 1800` so long-thinking tasks have up to 30 minutes; wait passively for task completion notification).
 2. **File-First Specs**: Before every dispatch, write a crisp markdown spec file inside `<project>/.bridge/tasks/<workflow_id>_r<n>_spec.md` containing:
    - Goal & exact acceptance criteria
    - Files in scope (and explicit non-goals)
@@ -66,7 +66,10 @@ node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/dispatch.mj
 ### Step 3: Inspect Objective Output & Decide
 When `dispatch.mjs` finishes:
 - **Exit code 3 (`ESCALATE_TO_HUMAN`)**: Stop immediately. Present the blockers/questions and current diff state to the user.
-- **Exit code 4 (`WAIT_TIMEOUT`)**: Tell the user Claude Code may be waiting on a terminal permission prompt and ask them to check the Claude terminal.
+- **Exit code 4 (`WAIT_TIMEOUT`)**: Tell the user Claude Code may still be thinking or waiting on a terminal permission prompt. If Claude is still actively working on the task, re-attach without spending a new round via:
+  ```powershell
+  node C:/Users/Admin/.gemini/antigravity/scratch/ag-claude-bridge/src/dispatch.mjs wait --project "<project_dir>" --task "<task_id>"
+  ```
 - **Exit code 0 (`REVIEW`)**:
   1. Check `gates.allPassed`.
   2. Read `git.diffPatchPath` (and any relevant modified files) to verify correctness against `spec.md`.

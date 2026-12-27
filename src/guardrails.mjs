@@ -43,7 +43,7 @@ export class GuardrailManager {
       3600 *
       1000;
     this.taskTimeoutMs =
-      clampInt(options.taskTimeoutSec ?? process.env.BRIDGE_TASK_TIMEOUT_SEC, 600, 30, 1800) *
+      clampInt(options.taskTimeoutSec ?? process.env.BRIDGE_TASK_TIMEOUT_SEC, 1800, 30, 3600) *
       1000;
 
     this.sessionStartedAt = Date.now();
@@ -280,7 +280,8 @@ export class GuardrailManager {
     if (!task) {
       return { ok: false, message: `Unknown task_id: ${taskId}` };
     }
-    if (task.status !== "RUNNING") {
+    const isLateReport = task.status === "TIMED_OUT";
+    if (task.status !== "RUNNING" && !isLateReport) {
       return {
         ok: false,
         message: `Task ${taskId} is already in terminal state '${task.status}'.`,
@@ -290,6 +291,7 @@ export class GuardrailManager {
     const now = Date.now();
     task.status = report.status === "failed" ? "FAILED" : "COMPLETED";
     task.completedAt = now;
+    task.lateReport = isLateReport;
     task.result = {
       type: "report",
       status: report.status,
@@ -298,9 +300,39 @@ export class GuardrailManager {
       tests_run: report.tests_run ?? "",
       tests_passed: typeof report.tests_passed === "boolean" ? report.tests_passed : null,
       notes: report.notes ?? "",
+      lateReport: isLateReport,
       reportedAt: now,
     };
 
+    if (this.state.activeTaskId === taskId) {
+      this.state.activeTaskId = null;
+    }
+    const wf = this.state.workflows[task.workflow_id];
+    if (wf) {
+      wf.status = "IDLE";
+      wf.updatedAt = now;
+    }
+    this.#saveState();
+    return { ok: true, task, lateReport: isLateReport };
+  }
+
+  markWaitTimedOut(taskId, timeoutMs) {
+    const task = this.state.tasks[taskId];
+    if (!task) {
+      return { ok: false, message: `Unknown task_id: ${taskId}` };
+    }
+    if (task.status !== "RUNNING") {
+      return { ok: true, task };
+    }
+    const now = Date.now();
+    task.status = "TIMED_OUT";
+    task.completedAt = now;
+    task.result = {
+      type: "timed_out",
+      status: "timed_out",
+      reason: `Wait timeout after ${Math.round(timeoutMs / 1000)}s. Late report_task_result calls will still be accepted.`,
+      reportedAt: now,
+    };
     if (this.state.activeTaskId === taskId) {
       this.state.activeTaskId = null;
     }

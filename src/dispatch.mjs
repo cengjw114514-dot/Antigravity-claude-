@@ -255,7 +255,7 @@ async function cmdSend(args, projectDir) {
   const title = args.title || `Task for ${workflowId}`;
   const specArg = args.spec;
   const summary = args.summary || "";
-  const timeoutSec = Number.parseInt(args["timeout-sec"] || "540", 10);
+  const timeoutSec = Number.parseInt(args["timeout-sec"] || "1800", 10);
 
   if (!workflowId) {
     printJson({ ok: false, code: "MISSING_ARG", message: "--workflow <id> is required" });
@@ -376,7 +376,7 @@ async function cmdSend(args, projectDir) {
   process.on("SIGTERM", onSignal);
 
   // 4. Block on HTTP long-poll until Claude calls report_task_result / escalate_to_human
-  const waitMs = Math.max(10, timeoutSec) * 1000;
+  const waitMs = Math.max(1, timeoutSec) * 1000;
   const waitResp = await httpJsonRequest({
     host,
     port,
@@ -508,6 +508,138 @@ async function cmdSend(args, projectDir) {
   process.exit(0);
 }
 
+async function cmdWait(args, projectDir) {
+  const taskId = args.task;
+  const timeoutSec = Number.parseInt(args["timeout-sec"] || "1800", 10);
+  if (!taskId) {
+    printJson({ ok: false, code: "MISSING_ARG", message: "--task <task_id> is required" });
+    process.exit(1);
+  }
+
+  const rt = loadRuntime(projectDir);
+  if (!rt.ok) {
+    printJson(rt);
+    process.exit(1);
+  }
+  const { host = "127.0.0.1", port, token } = rt.runtime;
+  const gitBefore = inspectGit(projectDir);
+
+  const waitMs = Math.max(1, timeoutSec) * 1000;
+  const waitResp = await httpJsonRequest({
+    host,
+    port,
+    token,
+    method: "GET",
+    reqPath: `/tasks/${encodeURIComponent(taskId)}/wait?reattach=1&timeout_ms=${waitMs}`,
+    timeoutMs: waitMs + 15000,
+  });
+
+  const taskDir = path.join(projectDir, ".bridge", "tasks", taskId);
+  fs.mkdirSync(taskDir, { recursive: true });
+
+  if (waitResp.statusCode !== 200 || !waitResp.data.ok) {
+    const bundle = {
+      ok: false,
+      stage: "wait",
+      task_id: taskId,
+      ...waitResp.data,
+    };
+    fs.writeFileSync(
+      path.join(taskDir, "review_bundle.json"),
+      JSON.stringify(bundle, null, 2),
+      "utf8"
+    );
+    printJson(bundle);
+    process.exit(4);
+  }
+
+  const completedTask = waitResp.data.task;
+  if (completedTask.status === "ESCALATED") {
+    const bundle = {
+      ok: true,
+      action: "ESCALATE_TO_HUMAN",
+      task_id: taskId,
+      workflow_id: completedTask.workflow_id,
+      round: completedTask.round,
+      max_rounds: completedTask.max_rounds,
+      claude_result: completedTask.result,
+    };
+    fs.writeFileSync(
+      path.join(taskDir, "review_bundle.json"),
+      JSON.stringify(bundle, null, 2),
+      "utf8"
+    );
+    printJson(bundle);
+    process.exit(3);
+  }
+
+  const gitSummary = {
+    isRepo: gitBefore.isRepo,
+    branch: gitBefore.branch || null,
+    baseSha: gitBefore.headSha ?? null,
+    checkpointSha: null,
+    checkpointCreated: false,
+    diffStat: "",
+    diffPatchPath: null,
+  };
+
+  if (gitBefore.isRepo) {
+    const statusAfter = runGit(projectDir, ["status", "--porcelain", "--", ".", ":!.bridge"]);
+    if (Boolean(statusAfter.stdout) && !args["no-git-checkpoint"]) {
+      runGit(projectDir, ["add", "-A", "--", ".", ":!.bridge"]);
+      const commitRes = runGit(projectDir, [
+        "commit",
+        "-m",
+        `wip(claude): ${taskId} (round ${completedTask.round}/${completedTask.max_rounds})`,
+        "--no-verify",
+      ]);
+      if (commitRes.ok) {
+        gitSummary.checkpointCreated = true;
+        gitSummary.checkpointSha = runGit(projectDir, ["rev-parse", "HEAD"]).stdout;
+      }
+    }
+    const statRes = runGit(projectDir, ["diff", "--stat", "HEAD~1..HEAD"]);
+    const patchRes = runGit(projectDir, ["diff", "HEAD~1..HEAD"]);
+    gitSummary.diffStat = statRes.ok ? statRes.stdout : runGit(projectDir, ["diff", "--stat"]).stdout;
+    const patchPath = path.join(taskDir, "diff.patch");
+    fs.writeFileSync(
+      patchPath,
+      patchRes.ok ? patchRes.stdout : runGit(projectDir, ["diff"]).stdout || "",
+      "utf8"
+    );
+    gitSummary.diffPatchPath = path.relative(projectDir, patchPath).replace(/\\/g, "/");
+  }
+
+  const cfg = loadBridgeConfig(projectDir);
+  const gateCommands =
+    args.gates.length > 0
+      ? args.gates
+      : Array.isArray(cfg.gateCommands)
+      ? cfg.gateCommands
+      : [];
+  const gates = runGateCommands(projectDir, gateCommands);
+
+  const bundlePath = path.join(taskDir, "review_bundle.json");
+  const reviewBundle = {
+    ok: true,
+    action: "REVIEW",
+    reattached: true,
+    task_id: taskId,
+    workflow_id: completedTask.workflow_id,
+    round: completedTask.round,
+    max_rounds: completedTask.max_rounds,
+    rounds_remaining: Math.max(0, completedTask.max_rounds - completedTask.round),
+    claude_result: completedTask.result,
+    git: gitSummary,
+    gates,
+    bundle_path: path.relative(projectDir, bundlePath).replace(/\\/g, "/"),
+  };
+
+  fs.writeFileSync(bundlePath, JSON.stringify(reviewBundle, null, 2), "utf8");
+  printJson(reviewBundle);
+  process.exit(0);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
@@ -521,6 +653,10 @@ async function main() {
     await cmdSend(args, projectDir);
     return;
   }
+  if (command === "wait") {
+    await cmdWait(args, projectDir);
+    return;
+  }
   if (command === "rollback") {
     cmdRollback(projectDir, args.sha, Boolean(args["allow-main"]));
     return;
@@ -530,7 +666,8 @@ async function main() {
     [
       "Usage:",
       "  node dispatch.mjs health --project <dir>",
-      "  node dispatch.mjs send --project <dir> --workflow <id> --title <text> --spec <file> [--summary <text>] [--gate <cmd>] [--timeout-sec 540] [--no-git-checkpoint] [--allow-main]",
+      "  node dispatch.mjs send --project <dir> --workflow <id> --title <text> --spec <file> [--summary <text>] [--gate <cmd>] [--timeout-sec 1800] [--no-git-checkpoint] [--allow-main]",
+      "  node dispatch.mjs wait --project <dir> --task <task_id> [--gate <cmd>] [--timeout-sec 1800] [--no-git-checkpoint]",
       "  node dispatch.mjs rollback --project <dir> --sha <commit-sha>",
     ].join("\n") + "\n"
   );

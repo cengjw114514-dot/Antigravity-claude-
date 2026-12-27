@@ -20,6 +20,11 @@ param(
 
     [int]$Cooldown = 20,
 
+    [int]$TaskTimeoutSec = 1800,
+
+    [ValidateSet('low', 'medium', 'high', 'xhigh', 'max', 'default')]
+    [string]$Effort = 'high',
+
     [string]$SafeLauncher = '',
 
     [switch]$Reinit,
@@ -75,6 +80,7 @@ if (-not $nodeCmd) {
 Write-Host "============================================================" -ForegroundColor DarkCyan
 Write-Host "  ag-claude-bridge One-Click Safe Launcher (Plan A)" -ForegroundColor Cyan
 Write-Host "  Project : $ProjectDir" -ForegroundColor Gray
+Write-Host "  Effort  : $Effort (override with -Effort medium|high|xhigh|default)" -ForegroundColor Gray
 Write-Host "  Guard   : $SafeLauncher" -ForegroundColor Gray
 Write-Host "============================================================" -ForegroundColor DarkCyan
 
@@ -102,7 +108,8 @@ if ($needsInit) {
         $initScript,
         $ProjectDir,
         '--max-rounds', ([string]$MaxRounds),
-        '--cooldown', ([string]$Cooldown)
+        '--cooldown', ([string]$Cooldown),
+        '--task-timeout-sec', ([string]$TaskTimeoutSec)
     )
     foreach ($g in $Gate) {
         if (-not [string]::IsNullOrWhiteSpace($g)) {
@@ -192,6 +199,10 @@ try {
         '--dangerously-load-development-channels',
         'server:antigravity-bridge'
     )
+    if ($Effort -ne 'default') {
+        $claudeArgs += '--effort'
+        $claudeArgs += $Effort
+    }
     if ($ExtraClaudeArgs.Count -gt 0) {
         $claudeArgs += $ExtraClaudeArgs
     }

@@ -300,6 +300,7 @@ export function createBridgeServer({
             task_id: args.task_id,
             status: args.status,
             tests_passed: args.tests_passed,
+            lateReport: outcome.lateReport,
           });
           notifyWaiters(outcome.task);
           writeMcpFrame({
@@ -310,7 +311,9 @@ export function createBridgeServer({
               content: [
                 {
                   type: "text",
-                  text: `Result recorded for ${args.task_id} (${args.status}). Antigravity has been notified. Stand by passively for the next event.`,
+                  text: outcome.lateReport
+                    ? `Late result recorded for ${args.task_id} (${args.status}). Antigravity can now review it via dispatch.mjs wait/status. Stand by passively for the next event.`
+                    : `Result recorded for ${args.task_id} (${args.status}). Antigravity has been notified. Stand by passively for the next event.`,
                 },
               ],
             },
@@ -510,6 +513,18 @@ export function createBridgeServer({
         return;
       }
 
+      const getTaskMatch = pathname.match(/^\/tasks\/([^/]+)$/);
+      if (req.method === "GET" && getTaskMatch) {
+        const taskId = decodeURIComponent(getTaskMatch[1]);
+        const task = guardrails.getTask(taskId);
+        if (!task) {
+          sendJson(res, 404, { ok: false, code: "TASK_NOT_FOUND", message: `Unknown task ${taskId}` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, task });
+        return;
+      }
+
       const waitMatch = pathname.match(/^\/tasks\/([^/]+)\/wait$/);
       if (req.method === "GET" && waitMatch) {
         const taskId = decodeURIComponent(waitMatch[1]);
@@ -518,13 +533,15 @@ export function createBridgeServer({
           sendJson(res, 404, { ok: false, code: "TASK_NOT_FOUND", message: `Unknown task ${taskId}` });
           return;
         }
-        if (task.status !== "RUNNING") {
+        const allowReattach = urlObj.searchParams.get("reattach") === "1";
+        const canWait = task.status === "RUNNING" || (allowReattach && task.status === "TIMED_OUT");
+        if (!canWait) {
           sendJson(res, 200, { ok: true, task });
           return;
         }
 
         const timeoutMs = Math.max(
-          5000,
+          1000,
           Math.min(
             guardrails.taskTimeoutMs,
             Number.parseInt(urlObj.searchParams.get("timeout_ms") || "", 10) ||
@@ -559,16 +576,16 @@ export function createBridgeServer({
         waiters.get(taskId).add(onDone);
 
         timer = setTimeout(() => {
-          log("WARN", "Wait timeout reached, releasing single-flight lock", { taskId, timeoutMs });
-          const cancelled = guardrails.cancelTask(
+          log("WARN", "Wait timeout reached, marking TIMED_OUT and releasing single-flight lock", {
             taskId,
-            `Wait timeout after ${Math.round(timeoutMs / 1000)}s. Claude Code may be waiting on a terminal permission prompt.`
-          );
+            timeoutMs,
+          });
+          const timedOut = guardrails.markWaitTimedOut(taskId, timeoutMs);
           finish(408, {
             ok: false,
             code: "WAIT_TIMEOUT",
-            message: `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for Claude Code. Check the Claude terminal for permission prompts or errors.`,
-            task: cancelled.task ?? null,
+            message: `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for Claude Code. Single-flight lock released; late report_task_result is still accepted (re-attach via dispatch.mjs wait --task ${taskId}).`,
+            task: timedOut.task ?? null,
           });
         }, timeoutMs);
 
