@@ -1,0 +1,13 @@
+{
+  "name": "ag-claude-bridge",
+  "version": "1.0.0",
+  "description": "Zero-polling Antigravity <-> Claude Code Channels local bridge with safety guardrails and Git/test gates",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/bridge.test.mjs",
+    "init-project": "node src/init-project.mjs"
+  }
+}
